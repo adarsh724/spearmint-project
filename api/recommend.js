@@ -57,10 +57,14 @@ export default async function handler(req, res) {
     );
 
     if (!geminiRes.ok) {
-      const detail = await geminiRes.text();
-      res.status(geminiRes.status).json({ error: "Gemini API error", detail });
-      return;
-    }
+  const detail = await geminiRes.text();
+  const message =
+    geminiRes.status === 429
+      ? "Rate limit hit — wait a moment and try again."
+      : "Gemini API error";
+  res.status(geminiRes.status).json({ error: message, detail });
+  return;
+}
 
     const data = await geminiRes.json();
     const textBlock = data.candidates?.[0]?.content?.parts?.[0]?.text ?? "";
