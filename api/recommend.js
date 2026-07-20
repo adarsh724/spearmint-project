@@ -1,5 +1,5 @@
 // Vercel serverless function: POST /api/recommend
-// Uses Google's Gemini API (free tier available) — keeps GEMINI_API_KEY on the server.
+// Uses Groq's API (generous free tier, OpenAI-compatible format) — keeps GROQ_API_KEY on the server.
 
 const SYSTEM_PROMPT = `You are a product-matching engine for a small electronics catalog.
 You will receive a JSON array of products (id, name, category, price, specs) and a shopper's natural-language request.
@@ -11,7 +11,7 @@ Rules:
 - If nothing in the catalog fits, return {"recommendations":[]}.
 - Never invent a product id that isn't in the list provided.`;
 
-const MODEL = "gemini-2.0-flash";
+const MODEL = "llama-3.3-70b-versatile";
 
 export default async function handler(req, res) {
   if (req.method !== "POST") {
@@ -26,48 +26,45 @@ export default async function handler(req, res) {
     return;
   }
 
-  const apiKey = process.env.GEMINI_API_KEY;
+  const apiKey = process.env.GROQ_API_KEY;
   if (!apiKey) {
-    res.status(500).json({ error: "Server is missing GEMINI_API_KEY" });
+    res.status(500).json({ error: "Server is missing GROQ_API_KEY" });
     return;
   }
 
   try {
-    const geminiRes = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent?key=${apiKey}`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          system_instruction: { parts: [{ text: SYSTEM_PROMPT }] },
-          contents: [
-            {
-              role: "user",
-              parts: [
-                { text: `Catalog: ${JSON.stringify(products)}\n\nShopper request: "${query.trim()}"` },
-              ],
-            },
-          ],
-          generationConfig: {
-            temperature: 0.2,
-            responseMimeType: "application/json",
+    const groqRes = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${apiKey}`,
+      },
+      body: JSON.stringify({
+        model: MODEL,
+        temperature: 0.2,
+        response_format: { type: "json_object" },
+        messages: [
+          { role: "system", content: SYSTEM_PROMPT },
+          {
+            role: "user",
+            content: `Catalog: ${JSON.stringify(products)}\n\nShopper request: "${query.trim()}"`,
           },
-        }),
-      }
-    );
+        ],
+      }),
+    });
 
-    if (!geminiRes.ok) {
-  const detail = await geminiRes.text();
-  const message =
-    geminiRes.status === 429
-      ? "Rate limit hit — wait a moment and try again."
-      : "Gemini API error";
-  res.status(geminiRes.status).json({ error: message, detail });
-  return;
-}
+    if (!groqRes.ok) {
+      const detail = await groqRes.text();
+      const message =
+        groqRes.status === 429
+          ? "Rate limit hit — wait a moment and try again."
+          : "Groq API error";
+      res.status(groqRes.status).json({ error: message, detail });
+      return;
+    }
 
-    const data = await geminiRes.json();
-    const textBlock = data.candidates?.[0]?.content?.parts?.[0]?.text ?? "";
+    const data = await groqRes.json();
+    const textBlock = data.choices?.[0]?.message?.content ?? "";
     const cleaned = textBlock.trim().replace(/^```(json)?/i, "").replace(/```$/, "").trim();
 
     let parsed;
