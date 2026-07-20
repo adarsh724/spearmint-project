@@ -1,5 +1,5 @@
 // Vercel serverless function: POST /api/recommend
-// Keeps ANTHROPIC_API_KEY on the server — never sent to the browser.
+// Uses Google's Gemini API (free tier available) — keeps GEMINI_API_KEY on the server.
 
 const SYSTEM_PROMPT = `You are a product-matching engine for a small electronics catalog.
 You will receive a JSON array of products (id, name, category, price, specs) and a shopper's natural-language request.
@@ -10,6 +10,8 @@ Rules:
 - Order recommendations best-fit first.
 - If nothing in the catalog fits, return {"recommendations":[]}.
 - Never invent a product id that isn't in the list provided.`;
+
+const MODEL = "gemini-2.0-flash";
 
 export default async function handler(req, res) {
   if (req.method !== "POST") {
@@ -24,41 +26,44 @@ export default async function handler(req, res) {
     return;
   }
 
-  const apiKey = process.env.ANTHROPIC_API_KEY;
+  const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) {
-    res.status(500).json({ error: "Server is missing ANTHROPIC_API_KEY" });
+    res.status(500).json({ error: "Server is missing GEMINI_API_KEY" });
     return;
   }
 
   try {
-    const anthropicRes = await fetch("https://api.anthropic.com/v1/messages", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "x-api-key": apiKey,
-        "anthropic-version": "2023-06-01",
-      },
-      body: JSON.stringify({
-        model: "claude-sonnet-4-6",
-        max_tokens: 1000,
-        system: SYSTEM_PROMPT,
-        messages: [
-          {
-            role: "user",
-            content: `Catalog: ${JSON.stringify(products)}\n\nShopper request: "${query.trim()}"`,
+    const geminiRes = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent?key=${apiKey}`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          system_instruction: { parts: [{ text: SYSTEM_PROMPT }] },
+          contents: [
+            {
+              role: "user",
+              parts: [
+                { text: `Catalog: ${JSON.stringify(products)}\n\nShopper request: "${query.trim()}"` },
+              ],
+            },
+          ],
+          generationConfig: {
+            temperature: 0.2,
+            responseMimeType: "application/json",
           },
-        ],
-      }),
-    });
+        }),
+      }
+    );
 
-    if (!anthropicRes.ok) {
-      const detail = await anthropicRes.text();
-      res.status(anthropicRes.status).json({ error: "Anthropic API error", detail });
+    if (!geminiRes.ok) {
+      const detail = await geminiRes.text();
+      res.status(geminiRes.status).json({ error: "Gemini API error", detail });
       return;
     }
 
-    const data = await anthropicRes.json();
-    const textBlock = data.content?.find((b) => b.type === "text")?.text ?? "";
+    const data = await geminiRes.json();
+    const textBlock = data.candidates?.[0]?.content?.parts?.[0]?.text ?? "";
     const cleaned = textBlock.trim().replace(/^```(json)?/i, "").replace(/```$/, "").trim();
 
     let parsed;
